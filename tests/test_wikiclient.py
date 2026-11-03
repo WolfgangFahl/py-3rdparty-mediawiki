@@ -7,6 +7,7 @@ Created on 2020-11-02
 from basemkit.basetest import Basetest
 
 from wikibot3rd.wikiclient import WikiClient
+from wikibot3rd.wikiuser import WikiUser
 
 
 class TestWikiClient(Basetest):
@@ -35,6 +36,41 @@ class TestWikiClient(Basetest):
         for url, script_path, expected in cases:
             api_path = WikiClient.get_api_path(url, script_path)
             self.assertEqual(expected, api_path, f"{url} + {script_path}")
+
+    def test_needs_relogin(self):
+        """
+        test that a lost session of a logged in client is detected,
+        see https://github.com/WolfgangFahl/py-3rdparty-mediawiki/issues/141
+        """
+
+        class SiteStub:
+            """
+            answers meta=userinfo as the given user or as anonymous
+            """
+
+            def __init__(self, anon: bool):
+                self.anon = anon
+                self.calls = 0
+
+            def api(self, action, **kwargs):
+                self.calls += 1
+                userinfo = {"id": 0, "name": "127.0.0.1", "anon": ""}
+                if not self.anon:
+                    userinfo = {"id": 2, "name": "Wf"}
+                return {"query": {"userinfo": userinfo}}
+
+        cases = [
+            # logged in, anonymous answer, expected, expected calls
+            (False, True, False, 0),
+            (True, False, False, 1),
+            (True, True, True, 1),
+        ]
+        for logged_in, anon, expected, expected_calls in cases:
+            client = WikiClient(WikiUser())
+            client.site = SiteStub(anon)
+            client._is_logged_in = logged_in
+            self.assertEqual(expected, client.needs_relogin(), f"{logged_in} {anon}")
+            self.assertEqual(expected_calls, client.site.calls)
 
     def optLogin(self, client):
         """

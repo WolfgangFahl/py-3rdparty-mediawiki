@@ -100,6 +100,22 @@ class WikiClient(Wiki):
         """Deprecated: Use needs_login instead."""
         return self.needs_login()
 
+    def needs_relogin(self) -> bool:
+        """
+        Check if the session of a logged in client is gone, e.g. because the wiki
+        invalidated it when the bot password was saved.
+
+        Returns:
+            True if the client has logged in and the wiki now answers as anonymous,
+            False otherwise; a client that never logged in asks the wiki nothing.
+        """
+        relogin_needed: bool = False
+        if self._is_logged_in:
+            result = self.get_site().api("query", meta="userinfo")
+            userinfo = result.get("query", {}).get("userinfo", {})
+            relogin_needed = "anon" in userinfo
+        return relogin_needed
+
     def try_login(self) -> Exception:
         """
         Attempt to log in to the MediaWiki site.
