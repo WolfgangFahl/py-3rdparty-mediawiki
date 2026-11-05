@@ -89,6 +89,31 @@ class TestMCPServer(BaseWikiTest):
         self.assertEqual(len(result), 5)
         self.assertEqual(result[0]["title"], "Page 0")
 
+    def test_search_page_by_prefix(self):
+        """Test that search_page_by_prefix uses list=prefixsearch - see #137."""
+        from wikibot3rd.mcp_server import search_page_by_prefix_impl
+
+        mock_client = MagicMock()
+        mock_site = MagicMock()
+        mock_client.get_site.return_value = mock_site
+        mock_site.api.return_value = {
+            "query": {
+                "prefixsearch": [
+                    {"ns": 0, "title": "Prefix/1", "pageid": 1},
+                    {"ns": 0, "title": "Prefix/2", "pageid": 2},
+                ]
+            }
+        }
+
+        with patch("wikibot3rd.mcp_server.get_wiki_client", return_value=mock_client):
+            result = search_page_by_prefix_impl("test.wiki.org", "Prefix/", limit=5)
+
+        mock_site.api.assert_called_once_with(
+            "query", list="prefixsearch", pssearch="Prefix/", pslimit=5
+        )
+        mock_site.search.assert_not_called()
+        self.assertEqual(result, ["Prefix/1", "Prefix/2"])
+
     def test_get_wiki_client_not_found(self):
         """Test that ValueError is raised for unknown wiki."""
         from wikibot3rd.mcp_server import get_wiki_client

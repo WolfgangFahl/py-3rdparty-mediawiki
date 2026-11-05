@@ -372,11 +372,10 @@ def search_page_by_prefix_impl(wiki_id: str, prefix: str, limit: int = 10) -> Li
     """
     client = get_wiki_client(wiki_id)
     site = client.get_site()
-    try:
-        results = site.search(prefix, limit=limit, what="prefix")
-    except Exception:
-        results = site.search(prefix, limit=limit)
-    return [r.name for r in results]
+    # list=search has no srwhat=prefix - prefix search is its own module - see #137
+    result = site.api("query", list="prefixsearch", pssearch=prefix, pslimit=limit)
+    titles = [entry["title"] for entry in result["query"]["prefixsearch"]]
+    return titles
 
 
 def get_page_history_impl(
