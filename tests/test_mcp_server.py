@@ -114,6 +114,43 @@ class TestMCPServer(BaseWikiTest):
         mock_site.search.assert_not_called()
         self.assertEqual(result, ["Prefix/1", "Prefix/2"])
 
+    def test_get_revision_by_id(self):
+        """A revision ID selects the page, and ids requests both revision IDs."""
+        from wikibot3rd.mcp_server import get_revision_impl
+
+        revision = {
+            "revid": 42,
+            "parentid": 37,
+            "timestamp": "2026-07-08T12:00:00Z",
+            "user": "Editor",
+            "*": "Earlier text",
+        }
+        with patch("wikibot3rd.mcp_server.get_wiki_client") as get_client:
+            site = get_client.return_value.get_site.return_value
+            site.api.return_value = {
+                "query": {"pages": {"7": {"title": "Test", "revisions": [revision]}}}
+            }
+            result = get_revision_impl("test.wiki.org", "Test", 42)
+
+        site.api.assert_called_once_with(
+            "query", prop="revisions", revids=42, rvprop="content|timestamp|user|ids"
+        )
+        self.assertEqual(result["revid"], 42)
+        self.assertEqual(result["parentid"], 37)
+        self.assertEqual(result["content"], "Earlier text")
+
+    def test_get_revision_unknown_id(self):
+        """An unknown revision still reports the requested title and ID."""
+        from wikibot3rd.mcp_server import get_revision_impl
+
+        with patch("wikibot3rd.mcp_server.get_wiki_client") as get_client:
+            site = get_client.return_value.get_site.return_value
+            site.api.return_value = {"query": {"badrevids": {"42": {"revid": 42}}}}
+            with self.assertRaisesRegex(
+                ValueError, "Revision 42 not found for page Test"
+            ):
+                get_revision_impl("test.wiki.org", "Test", 42)
+
     def test_get_wiki_client_not_found(self):
         """Test that ValueError is raised for unknown wiki."""
         from wikibot3rd.mcp_server import get_wiki_client
