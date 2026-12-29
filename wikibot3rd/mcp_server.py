@@ -618,12 +618,12 @@ def get_revision_impl(
     """
     client = get_wiki_client(wiki_id)
     site = client.get_site()
+    # A revision ID already selects its page. MediaWiki rejects a second selector.
     result = site.api(
         "query",
         prop="revisions",
-        titles=page_title,
         revids=revision_id,
-        rvprop="content|timestamp|user|id|parentid",
+        rvprop="content|timestamp|user|ids",
     )
     pages = result.get("query", {}).get("pages", {})
     for page_data in pages.values():
