@@ -151,6 +151,38 @@ class TestMCPServer(BaseWikiTest):
             ):
                 get_revision_impl("test.wiki.org", "Test", 42)
 
+    def test_get_revision_of_other_page(self):
+        """A revision of another page is rejected."""
+        from wikibot3rd.mcp_server import get_revision_impl
+
+        with patch("wikibot3rd.mcp_server.get_wiki_client") as get_client:
+            site = get_client.return_value.get_site.return_value
+            site.api.return_value = {
+                "query": {"pages": {"7": {"title": "Other", "revisions": [{}]}}}
+            }
+            site.pages.__getitem__.return_value.name = "Test"
+            with self.assertRaisesRegex(
+                ValueError, "Revision 42 belongs to page Other, not to page Test"
+            ):
+                get_revision_impl("test.wiki.org", "Test", 42)
+
+    def test_get_revision_title_variant(self):
+        """A title variant that MediaWiki normalizes to the page is accepted."""
+        from wikibot3rd.mcp_server import get_revision_impl
+
+        with patch("wikibot3rd.mcp_server.get_wiki_client") as get_client:
+            site = get_client.return_value.get_site.return_value
+            site.api.return_value = {
+                "query": {
+                    "pages": {"7": {"title": "Test page", "revisions": [{"revid": 42}]}}
+                }
+            }
+            site.pages.__getitem__.return_value.name = "Test page"
+            result = get_revision_impl("test.wiki.org", "test_page", 42)
+
+        site.pages.__getitem__.assert_called_once_with("test_page")
+        self.assertEqual(result["revid"], 42)
+
     def test_get_wiki_client_not_found(self):
         """Test that ValueError is raised for unknown wiki."""
         from wikibot3rd.mcp_server import get_wiki_client

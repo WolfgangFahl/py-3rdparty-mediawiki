@@ -615,6 +615,9 @@ def get_revision_impl(
 
     Returns:
         Revision data.
+
+    Raises:
+        ValueError: if the revision does not exist or belongs to another page.
     """
     client = get_wiki_client(wiki_id)
     site = client.get_site()
@@ -629,6 +632,14 @@ def get_revision_impl(
     for page_data in pages.values():
         revisions = page_data.get("revisions", [])
         if revisions:
+            # the revision must belong to the requested page; MediaWiki
+            # normalizes the title only when the variant as passed differs
+            title = page_data.get("title", "")
+            if title != page_title and title != site.pages[page_title].name:
+                raise ValueError(
+                    f"Revision {revision_id} belongs to page {title}, "
+                    f"not to page {page_title}"
+                )
             rev = revisions[0]
             return format_revision(
                 {
