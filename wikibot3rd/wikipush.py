@@ -30,6 +30,7 @@ from lodstorage.query import Query
 from lodstorage.query_cmd import QueryCmd
 from mwclient.image import Image
 
+from wikibot3rd.page_records import PageRecord, PageRecords
 from wikibot3rd.selector import Selector
 from wikibot3rd.smw import SMWClient
 from wikibot3rd.version import Version
@@ -581,6 +582,60 @@ class WikiPush(object):
             except Exception as ex:
                 self.show_exception(ex)
 
+    def edit_records(self, records: List[PageRecord], force: bool = False) -> List[str]:
+        """
+        Set the values of the given records in the templates of their pages
+        with a single edit per page - see #80.
+
+        Args:
+            records: the records to apply
+            force: If False only print the changes. Otherwise, apply the changes
+
+        Returns:
+            list: the titles of the pages that could not be edited
+        """
+        failed = []
+        total = len(records)
+        self.log(
+            f"""editing {total} pages in {self.toWikiId} ({"forced" if force else "dry run"})"""
+        )
+        for i, record in enumerate(records, 1):
+            try:
+                self.log(
+                    f"{i}/{total} ({i/total*100:.2f}%): editing {record.page_title} ...",
+                    end="",
+                )
+                page = self.toWiki.getPage(record.page_title)
+                if not page.exists:
+                    raise ValueError("page does not exist")
+                markup = page.text()
+                wikison = WikiSON(record.page_title, markup)
+                current = wikison.get(record.template)
+                if current is None:
+                    raise ValueError(
+                        f"page has no template {record.template} with values"
+                    )
+                changes = {
+                    name: value
+                    for name, value in record.values.items()
+                    if (current.get(name) or "").strip() != value
+                }
+                if not changes:
+                    self.log("↔")
+                    continue
+                new_markup = wikison.set(record.template, changes)
+                if force:
+                    page.edit(new_markup, f"edited by wikiedit: {', '.join(changes)}")
+                    self.log("✅")
+                else:
+                    diff_str = self.getDiff(markup, new_markup, n=3)
+                    self.log(f"👍{diff_str}")
+            except Exception as ex:
+                self.show_exception(ex)
+                failed.append(record.page_title)
+            self.throttle()
+        return failed
+
     def upload(self, files, force=False):
         """
         push the given files
@@ -1038,7 +1093,8 @@ def mainNuke(argv=None):
 
 
 def mainEdit(argv=None):
-    main(argv, mode="wikiedit")
+    exit_code = main(argv, mode="wikiedit")
+    return exit_code
 
 
 def mainPush(argv=None):
@@ -1240,6 +1296,13 @@ def main(argv=None, mode="wikipush"):  # IGNORE:C0111
                 help="Value of the Property. If not set but property name is given the property is removed from the template",
                 required=False,
             )
+            parser.add_argument(
+                "-r",
+                "--record",
+                dest="record",
+                help="YAML, JSON or CSV file with the template values per page, - for stdin",
+                required=False,
+            )
         elif mode == "wikiquery":
             parser.add_argument(
                 "-l",
@@ -1411,6 +1474,15 @@ def main(argv=None, mode="wikipush"):  # IGNORE:C0111
         wikipush.args = args
         if mode == "wikiupload":
             wikipush.upload(args.files, args.force)
+        elif mode == "wikiedit" and args.record:
+            if args.search or args.replace or args.property or args.pages:
+                raise ValueError(
+                    "--record can not be combined with --pages, --search, --replace or --property"
+                )
+            records = PageRecords.of_path(args.record, template=args.template)
+            failed = wikipush.edit_records(records, force=args.force)
+            if failed:
+                return 1
         else:
             pages = None
             if args.pages:

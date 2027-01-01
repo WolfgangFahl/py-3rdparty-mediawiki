@@ -82,6 +82,24 @@ editing 1 pages in test (dry run)
 1/1 ( 100%): editing CALL FOR PAPER Journal: Advances in Multimedia ... 👍
 ```
 
+Set template values from a YAML, JSON or CSV file, `-` reads stdin. Without `-f`
+only the differences are shown. Empty values are skipped.
+
+```yaml
+# scholars.yaml - page title, isA is the template
+Robert David:
+  isA: Scholar
+  orcid: "0000-0002-3244-5341"
+  dblp: 173/3493-1
+```
+
+```bash
+wikiedit -t test -r scholars.yaml
+wikiedit -t test -r scholars.yaml -f
+```
+
+CSV has the columns `pageTitle` and `isA`, or use `--template` for the template.
+
 ### wikiuser
 
 Configure wiki credentials interactively:
