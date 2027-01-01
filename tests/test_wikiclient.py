@@ -4,7 +4,10 @@ Created on 2020-11-02
 @author: wf
 """
 
+from unittest.mock import MagicMock
+
 from basemkit.basetest import Basetest
+from mwclient.errors import APIError
 
 from wikibot3rd.wikiclient import WikiClient
 from wikibot3rd.wikiuser import WikiUser
@@ -71,6 +74,17 @@ class TestWikiClient(Basetest):
             client._is_logged_in = logged_in
             self.assertEqual(expected, client.needs_relogin(), f"{logged_in} {anon}")
             self.assertEqual(expected_calls, client.site.calls)
+        for code in ["readapidenied", "internal_api_error"]:
+            client = WikiClient(WikiUser())
+            client.site = MagicMock()
+            client.site.api.side_effect = APIError(code, "", {})
+            client._is_logged_in = True
+            if code == "readapidenied":
+                # a wiki with restricted reading
+                self.assertTrue(client.needs_relogin())
+            else:
+                with self.assertRaises(APIError):
+                    client.needs_relogin()
 
     def optLogin(self, client):
         """

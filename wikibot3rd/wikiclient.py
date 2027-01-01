@@ -2,6 +2,7 @@ from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
 from mwclient import Site
+from mwclient.errors import APIError
 
 from wikibot3rd.version import Version
 from wikibot3rd.wiki import Wiki
@@ -106,14 +107,20 @@ class WikiClient(Wiki):
         invalidated it when the bot password was saved.
 
         Returns:
-            True if the client has logged in and the wiki now answers as anonymous,
-            False otherwise; a client that never logged in asks the wiki nothing.
+            True if the client has logged in and the wiki now answers as anonymous
+            or denies reading, False otherwise; a client that never logged in asks the wiki nothing.
         """
         relogin_needed: bool = False
         if self._is_logged_in:
-            result = self.get_site().api("query", meta="userinfo")
-            userinfo = result.get("query", {}).get("userinfo", {})
-            relogin_needed = "anon" in userinfo
+            try:
+                result = self.get_site().api("query", meta="userinfo")
+                userinfo = result.get("query", {}).get("userinfo", {})
+                relogin_needed = "anon" in userinfo
+            except APIError as ex:
+                # a wiki with restricted reading denies even userinfo
+                if ex.code != "readapidenied":
+                    raise
+                relogin_needed = True
         return relogin_needed
 
     def try_login(self) -> Exception:

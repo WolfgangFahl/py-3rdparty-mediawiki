@@ -123,6 +123,36 @@ class TestMCPServer(BaseWikiTest):
             with self.assertRaises(ValueError):
                 query_func("test.wiki.org", "[[A::+]]", 5)
 
+    def test_lost_session(self):
+        """Test that a lost session leads to a new login - see #145."""
+        from wikibot3rd.mcp_server import _client_cache, get_wiki_client
+
+        wiki_id = "test.wiki.org"
+        for session_lost, login_ok, creations in [
+            (False, True, 0),
+            (True, True, 1),
+            (True, False, 1),
+        ]:
+            old_client = MagicMock()
+            old_client.needs_relogin.return_value = session_lost
+            new_client = MagicMock(is_logged_in=login_ok)
+            with (
+                self.subTest(session_lost=session_lost, login_ok=login_ok),
+                patch.dict(_client_cache, {wiki_id: old_client}),
+                patch(
+                    "wikibot3rd.mcp_server.create_wiki_client", return_value=new_client
+                ) as create,
+            ):
+                if session_lost and not login_ok:
+                    with self.assertRaises(PermissionError):
+                        get_wiki_client(wiki_id)
+                    self.assertIs(old_client, _client_cache[wiki_id])
+                else:
+                    expected = new_client if session_lost else old_client
+                    self.assertIs(expected, get_wiki_client(wiki_id))
+                    self.assertIs(expected, _client_cache[wiki_id])
+                self.assertEqual(creations, create.call_count)
+
     def test_smw_query_count(self):
         """Test that format=count returns the number of results - see #86."""
         from wikibot3rd.mcp_server import smw_query
@@ -387,6 +417,7 @@ class TestMCPServer(BaseWikiTest):
 
         mock_client = MagicMock()
         mock_client.is_logged_in = True
+        mock_client.needs_relogin.return_value = False
         _client_cache["test.wiki.org"] = mock_client
 
         result = is_logged_in_impl("test.wiki.org")

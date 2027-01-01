@@ -150,10 +150,9 @@ def _cas_save(
     _record_base(wiki_id, page_title, saved_page)
 
 
-def get_wiki_client(wiki_id: str) -> WikiClient:
+def create_wiki_client(wiki_id: str) -> WikiClient:
     """
-    Get a WikiClient for the given wiki ID and login if credentials are available.
-    Clients are cached per wiki_id so that login state is preserved across calls.
+    Create a WikiClient for the given wiki ID and login if credentials are available.
 
     Args:
         wiki_id: The wiki identifier.
@@ -164,9 +163,6 @@ def get_wiki_client(wiki_id: str) -> WikiClient:
     Raises:
         ValueError: If the wiki is not found.
     """
-    if wiki_id in _client_cache:
-        return _client_cache[wiki_id]
-
     wiki_user = WikiUser.ofWikiId(wiki_id, lenient=False)
     if wiki_user is None:
         raise ValueError(f"Wiki '{wiki_id}' not found in configuration")
@@ -179,8 +175,35 @@ def get_wiki_client(wiki_id: str) -> WikiClient:
         except Exception:
             # Login failed, but continue anyway (some wikis allow read without login)
             pass
+    return client
 
-    _client_cache[wiki_id] = client
+
+def get_wiki_client(wiki_id: str) -> WikiClient:
+    """
+    Get the WikiClient for the given wiki ID.
+    Clients are cached per wiki_id so that login state is preserved across calls.
+    If the wiki has dropped the session of a logged in client a new login is done.
+
+    Args:
+        wiki_id: The wiki identifier.
+
+    Returns:
+        WikiClient instance.
+
+    Raises:
+        ValueError: If the wiki is not found.
+        PermissionError: If the session is lost and the new login fails.
+    """
+    client = _client_cache.get(wiki_id)
+    session_lost = client is not None and client.needs_relogin()
+    if client is None or session_lost:
+        client = create_wiki_client(wiki_id)
+        if session_lost and not client.is_logged_in:
+            # keep the old client so that the next call tries again
+            raise PermissionError(
+                f"the session of wiki '{wiki_id}' is lost and the new login failed"
+            )
+        _client_cache[wiki_id] = client
     return client
 
 
