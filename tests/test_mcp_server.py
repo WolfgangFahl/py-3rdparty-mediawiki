@@ -6,6 +6,7 @@ Created on 2025-01-01
 Tests for MCP Server
 """
 
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -539,6 +540,75 @@ class TestMCPServer(BaseWikiTest):
         mock_page.edit.assert_called_once_with(
             "New top content", "Test update", section="0"
         )
+
+    def test_create_section_title(self):
+        """
+        test that the title and not the summary becomes the heading, see #135
+        """
+        from wikibot3rd.mcp_server import create_section_impl
+
+        client = MagicMock()
+        with patch("wikibot3rd.mcp_server.get_wiki_client", return_value=client):
+            create_section_impl("test.wiki.org", "Test Page", "Effort", "* a", "why")
+        client.save_page.assert_called_once_with(
+            "Test Page", "* a", "why", section="new", sectiontitle="Effort"
+        )
+
+    def test_append_to_section(self):
+        """
+        test appending text to a section without rewriting it, see #146
+        """
+        import mwclient.errors
+
+        from wikibot3rd.mcp_server import _page_base, append_to_section_impl
+
+        text = (
+            "lead\n= A =\n* a1\n\n== Sub ==\n* s1\n= B =\n= C =\n* c1\n== Sub ==\n* s2"
+        )
+        cases = [
+            ("0", "0", "lead\n* x\n"),
+            ("A", "1", "= A =\n* a1\n* x\n\n== Sub ==\n* s1\n"),
+            ("2", "2", "== Sub ==\n* s1\n* x\n"),
+            ("B", "3", "= B =\n* x\n"),
+            ("5", "5", "== Sub ==\n* s2\n* x\n"),
+        ]
+        page = MagicMock()
+        page.text.return_value = text
+        page.last_rev_time = time.strptime("20270101120000", "%Y%m%d%H%M%S")
+        client = MagicMock()
+        client.get_page.return_value = page
+        args = ("test.wiki.org", "Test Page")
+        _page_base.clear()
+        with patch("wikibot3rd.mcp_server.get_wiki_client", return_value=client):
+            for section, number, expected in cases:
+                with self.subTest(section=section):
+                    client.save_page.reset_mock()
+                    append_to_section_impl(*args, section, "* x\n", "log")
+                    client.save_page.assert_called_once_with(
+                        "Test Page",
+                        expected,
+                        "log",
+                        section=number,
+                        basetimestamp="20270101120000",
+                    )
+            # the append is no read for the edit conflict protection of #134
+            self.assertEqual({}, _page_base)
+            client.save_page.reset_mock()
+            for section, line, msg in [
+                ("Sub", "* x", "ambiguous"),
+                ("Missing", "* x", "not found"),
+                ("6", "* x", "not found"),
+                ("A", " \n", "no text"),
+            ]:
+                with self.subTest(section=section, line=line):
+                    with self.assertRaisesRegex(ValueError, msg):
+                        append_to_section_impl(*args, section, line)
+            client.save_page.assert_not_called()
+            client.save_page.side_effect = mwclient.errors.APIError(
+                "editconflict", "Edit conflict detected", {}
+            )
+            with self.assertRaisesRegex(ValueError, "append again"):
+                append_to_section_impl(*args, "A", "* x")
 
     def test_section_numbering_matches_mediawiki(self):
         """

@@ -616,13 +616,101 @@ def create_section_impl(
         Dict with success status.
     """
     client = get_wiki_client(wiki_id)
-    client.save_page(page_title, content, summary, section="new")
+    # without sectiontitle MediaWiki uses the summary as the heading - issue #135
+    client.save_page(page_title, content, summary, section="new", sectiontitle=title)
     return {
         "success": True,
         "title": page_title,
         "section_title": title,
         "message": f"New section '{title}' added to '{page_title}' successfully",
     }
+
+
+def append_to_section_impl(
+    wiki_id: str,
+    page_title: str,
+    section: str,
+    text: str,
+    summary: str = "",
+) -> Dict[str, Any]:
+    """
+    Append text to a section of a wiki page - issue #146.
+
+    The current section is read right before the write, so no prior read is
+    necessary. The compare-and-swap base of the session is not touched: an
+    update based on a read before the append is still refused.
+
+    Args:
+        wiki_id: The wiki identifier.
+        page_title: Title of the page.
+        section: MediaWiki section number as returned by get_page_sections
+            or the heading of the section. 0 = page lead.
+        text: The text to add on a new line at the end of the section's own
+            text, before its first subsection.
+        summary: Edit summary/commit message.
+
+    Returns:
+        Dict with success status.
+
+    Raises:
+        ValueError: if the text is empty, the section does not exist, the
+            heading is ambiguous or the page was changed during the append.
+    """
+    if not text.strip():
+        raise ValueError("there is no text to append")
+    client = get_wiki_client(wiki_id)
+    page = client.get_page(page_title)
+    page_text = page.text()
+    base = time.strftime("%Y%m%d%H%M%S", page.last_rev_time) if page_text else None
+    sections = wtp.parse(page_text).sections
+    sec = str(section).strip()
+    if sec.isdigit():
+        indices = [int(sec)] if int(sec) < len(sections) else []
+    else:
+        indices = [
+            i
+            for i, s in enumerate(sections)
+            if s.title is not None and s.title.strip() == sec
+        ]
+    if not page_text or not indices:
+        raise ValueError(f"Section '{section}' not found in page {page_title}")
+    if len(indices) > 1:
+        raise ValueError(
+            f"heading '{section}' is ambiguous in page {page_title} - "
+            f"use one of the section numbers {indices}"
+        )
+    index = indices[0]
+    start, end = sections[index].span
+    own_end = end
+    if index + 1 < len(sections):
+        own_end = min(end, sections[index + 1].span[0])
+    own_text = page_text[start:own_end]
+    body = own_text.rstrip()
+    separator = "\n" if body else ""
+    # keep the blank lines between the section and what follows
+    tail = own_text[len(body) :] or "\n"
+    new_text = text.strip("\n")
+    content = f"{body}{separator}{new_text}{tail}{page_text[own_end:end]}"
+    try:
+        client.save_page(
+            page_title, content, summary, section=str(index), basetimestamp=base
+        )
+    except (mwclient.errors.EditError, mwclient.errors.APIError) as e:
+        if "editconflict" in str(e).lower():
+            raise ValueError(
+                f"edit conflict: '{page_title}' was changed during the append - "
+                f"nothing was written, append again"
+            )
+        raise
+    title = sections[index].title
+    result = {
+        "success": True,
+        "title": page_title,
+        "section_number": str(index),
+        "section_title": title.strip() if title is not None else None,
+        "message": f"Text appended to section {index} of '{page_title}' successfully",
+    }
+    return result
 
 
 def get_revision_impl(
@@ -1098,8 +1186,29 @@ def create_section(
     content: str,
     summary: str = "",
 ) -> Dict[str, Any]:
-    """Create a new section on a wiki page."""
+    """Create a new section on a wiki page.
+
+    title becomes the heading of level 2 (== title ==) at the end of the page,
+    summary only appears in the page history.
+    """
     return create_section_impl(wiki_id, page_title, title, content, summary)
+
+
+@mcp.tool()
+def append_to_section(
+    wiki_id: str,
+    page_title: str,
+    section: str,
+    text: str,
+    summary: str = "",
+) -> Dict[str, Any]:
+    """Append text, e.g. a single line, to a section without rewriting it.
+
+    section is the section number from get_page_sections or the heading. The
+    text goes on a new line at the end of the section's own text, before its
+    first subsection. No read before is necessary.
+    """
+    return append_to_section_impl(wiki_id, page_title, section, text, summary)
 
 
 @mcp.tool()
