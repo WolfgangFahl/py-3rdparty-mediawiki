@@ -6,9 +6,13 @@ Created on 2024-08-14
 
 import unittest
 
+from lodstorage.action_stats import ActionStats
+from mwclient import Site
+
 from tests.base_wiki_test import BaseWikiTest
 from wikibot3rd.wikiclient import WikiClient
 from wikibot3rd.wikipush import WikiPush
+from wikibot3rd.wikiuser import WikiUser
 
 
 class TestNonSMW(BaseWikiTest):
@@ -19,58 +23,80 @@ class TestNonSMW(BaseWikiTest):
     Add basic support for non SMW wikis
     """
 
-    def setUp(self, debug=False, profile=True):
-        BaseWikiTest.setUp(self, debug=debug, profile=profile)
-        self.wiki_id = "genealogy"
-        self.category_name = "Adressbuch_in_der_Online-Erfassung/fertig"
-        self.category = f"Kategorie:{self.category_name}"
+    def check_category_queries(self, host: str, path: str, category_query: str) -> str:
+        """
+        check the category queries with the given public non SMW wiki
 
-        # Setup WikiUser for non-SMW wiki
-        self.wiki_user = self.get_wiki_user(self.wiki_id, save=self.inPublicCI())
+        Args:
+            host: the host of the wiki
+            path: the script path of the wiki
+            category_query: a query for a category with more than 600 pages
 
-        # Setup WikiClient
-        self.wiki_client = WikiClient.ofWikiUser(self.wiki_user)
-        self.wiki_client.is_smw_enabled = False
+        Returns:
+            str: the problem found, empty if the queries work
+        """
+        problem = ""
+        client = WikiClient(WikiUser())
+        client.is_smw_enabled = False
+        client.site = Site(
+            host,
+            path=path,
+            clients_useragent="smw-client-test/1.0",
+            max_retries=1,
+            retry_timeout=1,
+            connection_options={"timeout": 10},
+        )
+        wikipush = WikiPush(None, None, debug=self.debug)
+        wikipush.fromWiki = client
+        # the API delivers at most 500 results per request
+        for ask_query, limit in [(category_query, 600), ("[[Category:+]]", 1500)]:
+            pages = wikipush.query(ask_query, limit=limit)
+            if self.debug:
+                print(f"{host} {ask_query}: {list(pages)[:10]}")
+            if len(pages) != limit:
+                problem += f"{ask_query}: {len(pages)} of {limit} pages "
+        return problem
+
+    def test_extract_category(self):
+        """
+        test extracting the category from a query
+        """
+        wikipush = WikiPush(None, None, debug=self.debug)
+        name = "Adressbuch_in_der_Online-Erfassung/fertig"
+        for ask_query, expected in [
+            (f"[[Kategorie:{name}]]", name),
+            ("[[Category:+]]", "+"),
+        ]:
+            with self.subTest(ask_query=ask_query):
+                category, _mainlabel = wikipush.extract_category_and_mainlabel(
+                    ask_query
+                )
+                self.assertEqual(expected, category)
 
     def test_category_query(self):
         """
-        Test querying a category on a non-SMW wiki
-        Example: https://wiki.genealogy.net/Kategorie:Adressbuch_in_der_Online-Erfassung/fertig
+        test querying categories of public non SMW wikis, more than half of them
+        need to work so that a single inactive server does no harm
         """
-        debug = self.debug
-        # debug=True
-        wikipush = WikiPush(self.wiki_id, None, debug=self.debug)
-        wikipush.fromWiki = self.wiki_client
-
-        # Check if the wiki is correctly identified as non-SMW
-        self.assertFalse(wikipush.fromWiki.is_smw_enabled)
-
-        test_cases = [
-            (f"[[{self.category}]]", 500, self.category_name, 300, 10),
-            # 34103 categories as of 2024-09-27
-            (f"[[Category:+]]", 50000, "+", 1500, 30),
-        ]
-        for (
-            ask_query,
-            limit,
-            expected_category,
-            expected_pages,
-            debug_pages,
-        ) in test_cases:
-            category, _mainlabel = wikipush.extract_category_and_mainlabel(ask_query)
-            self.assertEqual(expected_category, category)
-            pages = wikipush.query(
-                ask_query, limit=limit
-            )  # Limit to 10 for faster testing
-
-            # Assertions
-            self.assertIsNotNone(pages)
-            if debug:
-                print(f"Found {len(pages)} pages in category {category}:")
-                for i, page_title in enumerate(pages, start=1):
-                    if i <= debug_pages:
-                        print(f"{i:3}:{page_title}")
-            self.assertGreaterEqual(len(pages), expected_pages)
+        stats = ActionStats()
+        for host, path, category_query in [
+            ("wiki.genealogy.net", "/", "[[Kategorie:Adressbuch]]"),
+            ("www.mediawiki.org", "/w/", "[[Category:Archived extensions]]"),
+            ("wiki.archlinux.org", "/", "[[Category:Archive]]"),
+            (
+                "wiki.openstreetmap.org",
+                "/w/",
+                "[[Category:Pages unavailable in Dutch]]",
+            ),
+            ("de.wikivoyage.org", "/w/", "[[Kategorie:Artikel mit Geo-Vorlage]]"),
+        ]:
+            try:
+                problem = self.check_category_queries(host, path, category_query)
+            except Exception as ex:
+                problem = f"{type(ex).__name__} {ex}"
+            stats.add(not problem)
+            print(stats.state(f"{host} category query ok", f"{host} {problem}"))
+        self.assertGreater(stats.ratio, 0.5, str(stats))
 
 
 if __name__ == "__main__":
