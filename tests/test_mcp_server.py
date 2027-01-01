@@ -214,7 +214,7 @@ class TestMCPServer(BaseWikiTest):
             result = get_revision_impl("test.wiki.org", "Test", 42)
 
         site.api.assert_called_once_with(
-            "query", prop="revisions", revids=42, rvprop="content|timestamp|user|ids"
+            "query", prop="revisions", revids=42, rvprop="content|timestamp|user|ids|comment"
         )
         self.assertEqual(result["revid"], 42)
         self.assertEqual(result["parentid"], 37)
@@ -563,6 +563,27 @@ class TestMCPServer(BaseWikiTest):
         site.post.assert_called_once_with(
             "undelete", title="Test Page", reason="why", token="token"
         )
+
+    def test_page_history_limit(self):
+        """
+        test that the history has ids and comments and honors the limit, see #148
+        """
+        from wikibot3rd.mcp_server import get_page_history_impl
+
+        revs = [
+            {"revid": i, "parentid": i - 1, "user": "u", "comment": f"c{i}", "*": "t"}
+            for i in range(9, 0, -1)
+        ]
+        client = MagicMock()
+        revisions = client.get_page.return_value.revisions
+        revisions.return_value = iter(revs)
+        with patch("wikibot3rd.mcp_server.get_wiki_client", return_value=client):
+            history = get_page_history_impl("test.wiki.org", "Test Page", limit=2)
+        found = [(r["revid"], r["parentid"], r["comment"]) for r in history]
+        self.assertEqual([(9, 8, "c9"), (8, 7, "c8")], found)
+        props = revisions.call_args.kwargs["prop"].split("|")
+        for prop in ["ids", "comment", "user", "timestamp", "content"]:
+            self.assertIn(prop, props)
 
     def test_create_section_title(self):
         """

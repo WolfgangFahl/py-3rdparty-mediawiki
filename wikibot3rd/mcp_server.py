@@ -277,6 +277,7 @@ def format_revision(revision: Dict[str, Any]) -> Dict[str, Any]:
         "parentid": revision.get("parentid", 0),
         "timestamp": revision.get("timestamp", ""),
         "user": revision.get("user", ""),
+        "comment": revision.get("comment", ""),
         "content": revision.get("*", ""),
     }
 
@@ -417,7 +418,11 @@ def get_page_history_impl(
     """
     client = get_wiki_client(wiki_id)
     page = client.get_page(page_title)
-    revisions = page.revisions(limit=limit, prop="content|timestamp|user")
+    # the limit of mwclient is only the chunk size of the requests
+    revisions = islice(
+        page.revisions(api_chunk_size=limit, prop="ids|content|timestamp|user|comment"),
+        limit,
+    )
     result = []
     for rev in revisions:
         if isinstance(rev, dict):
@@ -426,6 +431,7 @@ def get_page_history_impl(
                 "parentid": rev.get("parentid", 0),
                 "timestamp": str(rev.get("timestamp", "")),
                 "user": rev.get("user", ""),
+                "comment": rev.get("comment", ""),
                 "*": rev.get("*", ""),
             }
         else:
@@ -434,6 +440,7 @@ def get_page_history_impl(
                 "parentid": rev.parentid,
                 "timestamp": str(rev.timestamp),
                 "user": rev.user,
+                "comment": getattr(rev, "comment", ""),
                 "*": rev.text if hasattr(rev, "text") else "",
             }
         result.append(format_revision(rev_data))
@@ -737,7 +744,7 @@ def get_revision_impl(
         "query",
         prop="revisions",
         revids=revision_id,
-        rvprop="content|timestamp|user|ids",
+        rvprop="content|timestamp|user|ids|comment",
     )
     pages = result.get("query", {}).get("pages", {})
     for page_data in pages.values():
@@ -758,6 +765,7 @@ def get_revision_impl(
                     "parentid": rev.get("parentid", 0),
                     "timestamp": rev.get("timestamp", ""),
                     "user": rev.get("user", ""),
+                    "comment": rev.get("comment", ""),
                     "*": rev.get("*", ""),
                 }
             )
