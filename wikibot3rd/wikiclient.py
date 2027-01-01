@@ -1,3 +1,4 @@
+import logging
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
@@ -8,11 +9,18 @@ from wikibot3rd.version import Version
 from wikibot3rd.wiki import Wiki
 from wikibot3rd.wikiuser import WikiUser
 
+log = logging.getLogger(__name__)
+
 
 class WikiClient(Wiki):
     """
     Access MediaWiki via mwclient library.
     """
+
+    # a failing request is given up after 0+10+20+30+40 seconds of waiting,
+    # the defaults of mwclient need more than two hours - see #138
+    DEFAULT_MAX_RETRIES = 5
+    DEFAULT_RETRY_TIMEOUT = 10
 
     def __init__(
         self, wiki_user: WikiUser, debug: bool = False, smw_enabled: bool = True
@@ -32,6 +40,28 @@ class WikiClient(Wiki):
         self.wikiUser = self.wiki_user
         self.site: Optional[Site] = None
         self._is_logged_in: bool = False
+        # need to be changed before the first access to the site
+        self.max_retries: int = self.DEFAULT_MAX_RETRIES
+        self.retry_timeout: int = self.DEFAULT_RETRY_TIMEOUT
+
+    def on_retry(self, sleeper: Any, retry: int, _args: Any) -> None:
+        """
+        Show that a failed request is going to be repeated.
+
+        Args:
+            sleeper: the mwclient sleeper that waits before the retry
+            retry: the number of the retry
+            _args: the arguments of the request - not shown since these may
+                contain credentials
+        """
+        wait = sleeper.retry_timeout * (retry - 1)
+        log.warning(
+            "%s: retry %d of %d in %d s",
+            self.wiki_user.wikiId,
+            retry,
+            sleeper.max_retries,
+            wait,
+        )
 
     @classmethod
     def get_api_path(cls, url: str, script_path: str) -> str:
@@ -66,7 +96,13 @@ class WikiClient(Wiki):
             path = self.get_api_path(self.wiki_user.url, self.wiki_user.scriptPath)
             user_agent = f"{Version.name}/{Version.version}"
             self.site = Site(
-                host=host, path=path, scheme=scheme, clients_useragent=user_agent
+                host=host,
+                path=path,
+                scheme=scheme,
+                clients_useragent=user_agent,
+                max_retries=self.max_retries,
+                retry_timeout=self.retry_timeout,
+                wait_callback=self.on_retry,
             )
         return self.site
 
@@ -248,6 +284,47 @@ class WikiClient(Wiki):
     def savePage(self, pageTitle: str, pageContent: str, pageSummary: str) -> None:
         """Deprecated: Use save_page instead."""
         self.save_page(pageTitle, pageContent, pageSummary)
+
+    def get_page_url(self, page_title: str) -> str:
+        """
+        Get the url of a page the way the wiki itself presents it to its users.
+
+        Args:
+            page_title: The title of the page; the page does not need to exist.
+
+        Returns:
+            The url including the protocol.
+
+        Raises:
+            ValueError: If the title is not valid for a page of this wiki.
+        """
+        result = self.get_site().api(
+            "query", prop="info", inprop="url", titles=page_title
+        )
+        pages = result.get("query", {}).get("pages", {})
+        urls = [
+            page["canonicalurl"] for page in pages.values() if "canonicalurl" in page
+        ]
+        if len(urls) != 1:
+            raise ValueError(f"'{page_title}' is not a valid page title")
+        url = urls[0]
+        return url
+
+    def get_user_info(self, props: str = "groups|rights") -> Dict[str, Any]:
+        """
+        Fetch information on the user of the current session.
+
+        Args:
+            props: The properties to fetch separated by "|", see
+                https://www.mediawiki.org/wiki/API:Userinfo
+
+        Returns:
+            A dictionary with id, name and the properties; it has the key "anon"
+            if the session is not logged in.
+        """
+        result = self.get_site().api("query", meta="userinfo", uiprop=props)
+        user_info = result["query"]["userinfo"]
+        return user_info
 
     def get_site_info(self, props: str = "general") -> Dict[str, Any]:
         """

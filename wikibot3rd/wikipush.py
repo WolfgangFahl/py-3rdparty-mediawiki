@@ -14,6 +14,7 @@ import datetime
 # from difflib import Differ
 import difflib
 import json
+import logging
 import os
 import re
 import sys
@@ -50,6 +51,8 @@ class WikiPush(object):
         login: bool = False,
         verbose: bool = True,
         debug: bool = False,
+        max_retries: int = WikiClient.DEFAULT_MAX_RETRIES,
+        retry_timeout: int = WikiClient.DEFAULT_RETRY_TIMEOUT,
     ):
         """
         Constructor
@@ -60,6 +63,8 @@ class WikiPush(object):
             login(bool): if True login to source wiki
             verbose(bool): if True print info messages
             debug(bool): if True show debugging messages
+            max_retries(int): how often a failed request is repeated
+            retry_timeout(int): seconds the waiting time grows with each retry
         """
         self.verbose = verbose
         self.debug = debug
@@ -74,6 +79,10 @@ class WikiPush(object):
         self.toWikiId = toWikiId
         if self.toWikiId is not None:
             self.toWiki = WikiClient.ofWikiId(toWikiId, debug=self.debug)
+        for wiki in [self.fromWiki, self.toWiki]:
+            if wiki is not None:
+                wiki.max_retries = max_retries
+                wiki.retry_timeout = retry_timeout
         if login and self.fromWikiId is not None:
             if not self.fromWiki.login():
                 msg = f"can't login to source Wiki {fromWikiId}"
@@ -95,7 +104,7 @@ class WikiPush(object):
             msg(str): the message to display
         """
         if self.verbose:
-            print(msg, end=end)
+            print(msg, end=end, flush=True)
 
     def throttle(self):
         """
@@ -652,6 +661,8 @@ class WikiPush(object):
             imageBackupPath(str): the path to the backup directory
         """
         for image in imageList:
+            if not self.has_file(image):
+                continue
             try:
                 imagePath, filename = self.downloadImage(image, imageBackupPath)
             except Exception as ex:
@@ -782,6 +793,8 @@ class WikiPush(object):
             ignore(bool): True to upload despite any warnings.
         """
         for image in imageList:
+            if not self.has_file(image):
+                continue
             try:
                 self.log("%scopying image %s ..." % (delim, image.name), end="")
                 imagePath, filename = self.downloadImage(image)
@@ -821,7 +834,11 @@ class WikiPush(object):
             bool: True if the exception was handled as ok False if it was logged as an error
         """
         msg = str(ex)
-        return self.handleWarning(msg, marker="❌", ignoreExists=ignoreExists)
+        handled = self.handleWarning(msg, marker="❌", ignoreExists=ignoreExists)
+        if self.debug and not handled:
+            details = traceback.format_exception(type(ex), ex, ex.__traceback__)
+            self.log("".join(details))
+        return handled
 
     def handleAPIWarnings(self, warnings, ignoreExists=False):
         """
@@ -867,6 +884,21 @@ class WikiPush(object):
             )
         self.log("%s:%s" % (marker, msg))
         return marker == "👀"
+
+    def has_file(self, image: Image) -> bool:
+        """
+        check that there is a file for the given image, a red link has none
+
+        Args:
+            image(Image): the image to check
+
+        Returns:
+            bool: True if the image can be downloaded
+        """
+        file_available = "url" in image.imageinfo
+        if not file_available and self.debug:
+            self.log(f"no file for {image.name}")
+        return file_available
 
     def downloadImage(self, image, downloadPath=None):
         """
@@ -980,6 +1012,27 @@ __date__ = Version.date
 __updated__ = Version.updated
 
 
+def show_log(debug: bool = False) -> None:
+    """
+    show the log messages of the wiki access, e.g. on retries, on stderr
+
+    Args:
+        debug(bool): if True show the debug messages, too
+    """
+    for name in ["mwclient", "wikibot3rd"]:
+        logger = logging.getLogger(name)
+        logger.setLevel(logging.DEBUG if debug else logging.WARNING)
+        # mwclient comes with a NullHandler
+        has_output = any(
+            isinstance(handler, logging.StreamHandler) for handler in logger.handlers
+        )
+        if not has_output:
+            handler = logging.StreamHandler()
+            handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+            logger.addHandler(handler)
+            logger.propagate = False
+
+
 def mainNuke(argv=None):
     main(argv, mode="wikinuke")
 
@@ -1062,6 +1115,20 @@ def main(argv=None, mode="wikipush"):  # IGNORE:C0111
             type=float,
             default=0.0,
             help="Time in seconds to sleep between requests to comply with API limits (default: %(default)s)",
+        )
+        parser.add_argument(
+            "--max-retries",
+            dest="max_retries",
+            type=int,
+            default=WikiClient.DEFAULT_MAX_RETRIES,
+            help="how often to repeat a request that failed with a server or connection error (default: %(default)s)",
+        )
+        parser.add_argument(
+            "--retry-timeout",
+            dest="retry_timeout",
+            type=int,
+            default=WikiClient.DEFAULT_RETRY_TIMEOUT,
+            help="Time in seconds the waiting time grows with each retry (default: %(default)s)",
         )
         if mode == "wikipush":
             parser.add_argument(
@@ -1299,28 +1366,46 @@ def main(argv=None, mode="wikipush"):  # IGNORE:C0111
             if args.queryDivision < 1:
                 raise ValueError("queryDivision argument must be greater equal 1")
 
+        show_log(args.debug)
+        retry_args = {
+            "max_retries": args.max_retries,
+            "retry_timeout": args.retry_timeout,
+        }
+
         if mode == "wikipush":
             wikipush = WikiPush(
-                args.source, args.target, login=args.login, debug=args.debug
+                args.source,
+                args.target,
+                login=args.login,
+                debug=args.debug,
+                **retry_args,
             )
             queryWiki = wikipush.fromWiki
         elif mode == "wikibackup":
-            wikipush = WikiPush(args.source, None, login=args.login, debug=args.debug)
+            wikipush = WikiPush(
+                args.source, None, login=args.login, debug=args.debug, **retry_args
+            )
             queryWiki = wikipush.fromWiki
             if args.query is None:
                 args.query = "[[modification date::+]]"
         elif mode == "wikiquery":
-            wikipush = WikiPush(args.source, None, login=args.login, debug=args.debug)
+            wikipush = WikiPush(
+                args.source, None, login=args.login, debug=args.debug, **retry_args
+            )
             queryWiki = wikipush.fromWiki
         elif mode == "wikiupload":
-            wikipush = WikiPush(None, args.target, debug=args.debug)
+            wikipush = WikiPush(None, args.target, debug=args.debug, **retry_args)
         elif mode == "wikirestore":
             wikipush = WikiPush(
-                args.source, args.target, login=args.login, debug=args.debug
+                args.source,
+                args.target,
+                login=args.login,
+                debug=args.debug,
+                **retry_args,
             )
             queryWiki = wikipush.fromWiki
         else:
-            wikipush = WikiPush(None, args.target, debug=args.debug)
+            wikipush = WikiPush(None, args.target, debug=args.debug, **retry_args)
             queryWiki = wikipush.toWiki
         # make the full args available to wikipush
         wikipush.args = args

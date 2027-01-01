@@ -4,10 +4,11 @@ Created on 2020-11-02
 @author: wf
 """
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from basemkit.basetest import Basetest
-from mwclient.errors import APIError
+from mwclient.errors import APIError, MaximumRetriesExceeded
+from mwclient.sleep import Sleepers
 
 from wikibot3rd.wikiclient import WikiClient
 from wikibot3rd.wikiuser import WikiUser
@@ -85,6 +86,67 @@ class TestWikiClient(Basetest):
             else:
                 with self.assertRaises(APIError):
                     client.needs_relogin()
+
+    def test_get_page_url(self):
+        """
+        test that the wiki is asked for the url of a page, see #67
+        """
+        client = WikiClient(WikiUser())
+        client.site = MagicMock()
+        url = "https://www.openresearch.org/wiki/Main_Page"
+        page = {"title": "Main Page", "canonicalurl": url}
+        client.site.api.return_value = {"query": {"pages": {"1": page}}}
+        self.assertEqual(url, client.get_page_url("Main Page"))
+        invalid = {"title": "a|b", "invalid": ""}
+        for query in [{"pages": {"-1": invalid}}, {"interwiki": []}]:
+            client.site.api.return_value = {"query": query}
+            with self.assertRaises(ValueError):
+                client.get_page_url("a[b")
+
+    def test_get_user_info(self):
+        """
+        test getting the groups and rights of the current user, see #76
+        """
+        client = WikiClient(WikiUser())
+        client.site = MagicMock()
+        expected = {"id": 2, "name": "Wf", "groups": ["*"], "rights": ["read"]}
+        client.site.api.return_value = {"query": {"userinfo": expected}}
+        self.assertEqual(expected, client.get_user_info())
+        client.site.api.assert_called_once_with(
+            "query", meta="userinfo", uiprop="groups|rights"
+        )
+
+    def test_retry(self):
+        """
+        test that retries are limited and shown without the request, see #138
+        """
+        wiki_user = WikiUser()
+        wiki_user.wikiId = "test"
+        wiki_user.url = "https://test.example.org"
+        wiki_user.scriptPath = ""
+        client = WikiClient(wiki_user)
+        client.max_retries = 2
+        client.retry_timeout = 7
+        with patch("wikibot3rd.wikiclient.Site") as site_class:
+            client.get_site()
+        kwargs = site_class.call_args.kwargs
+        sleepers = Sleepers(
+            kwargs["max_retries"], kwargs["retry_timeout"], kwargs["wait_callback"]
+        )
+        sleeper = sleepers.make(("api", {"lgpassword": "secret"}))
+        with (
+            patch("mwclient.sleep.time.sleep") as sleep,
+            self.assertLogs("wikibot3rd", "WARNING") as logs,
+        ):
+            sleeper.sleep()
+            sleeper.sleep()
+            with self.assertRaises(MaximumRetriesExceeded):
+                sleeper.sleep()
+        self.assertEqual([0, 7], [call.args[0] for call in sleep.call_args_list])
+        self.assertEqual(
+            ["test: retry 1 of 2 in 0 s", "test: retry 2 of 2 in 7 s"],
+            [record.getMessage() for record in logs.records],
+        )
 
     def optLogin(self, client):
         """

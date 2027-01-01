@@ -5,15 +5,17 @@ Created on 2020-10-29
 """
 
 import io
+import logging
 import os
 import unittest
 import warnings
-from contextlib import redirect_stdout
-from unittest.mock import patch
+from contextlib import redirect_stderr, redirect_stdout
+from tempfile import TemporaryDirectory
+from unittest.mock import MagicMock, patch
 
 import wikibot3rd
 from tests.base_wiki_test import BaseWikiTest
-from wikibot3rd.wikipush import WikiPush
+from wikibot3rd.wikipush import WikiPush, show_log
 
 
 class TestWikiPush(BaseWikiTest):
@@ -310,6 +312,66 @@ class TestWikiPush(BaseWikiTest):
         argv = ["-s", "smwcopy", "-t", "smwcopy", "-q", "[[modification date::+]]"]
         wikibot3rd.wikipush.mainRestore(argv)
         return
+
+    def test_debug_details(self):
+        """
+        test that debug shows the details of a failed edit, see #118
+        """
+        for debug in [False, True]:
+            with self.subTest(debug=debug):
+                wikipush = WikiPush(None, None, debug=debug)
+                wikipush.fromWiki = MagicMock()
+                wikipush.toWiki = MagicMock()
+                new_page = wikipush.toWiki.getPage.return_value
+                new_page.edit.side_effect = RuntimeError("internal_api_error")
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    failed = wikipush.push(["Test"], force=True)
+                self.assertEqual(["Test"], failed)
+                self.assertIn("❌:internal_api_error", stdout.getvalue())
+                self.assertEqual(debug, "Traceback" in stdout.getvalue())
+
+    def test_show_log(self):
+        """
+        test that the warnings of mwclient are shown exactly once, see #138
+        """
+        names = ["mwclient", "wikibot3rd"]
+        loggers = [logging.getLogger(name) for name in names]
+        states = [(lg.handlers[:], lg.level, lg.propagate) for lg in loggers]
+        stderr = io.StringIO()
+        try:
+            for logger in loggers:
+                logger.handlers = [logging.NullHandler()]
+            with redirect_stderr(stderr):
+                show_log()
+                show_log()
+                for name in names:
+                    logging.getLogger(f"{name}.client").warning("Received 500")
+        finally:
+            for logger, (handlers, level, propagate) in zip(loggers, states):
+                logger.handlers = handlers
+                logger.setLevel(level)
+                logger.propagate = propagate
+        self.assertEqual("WARNING: Received 500\n" * 2, stderr.getvalue())
+
+    def test_red_image_link(self):
+        """
+        test that there is no download attempt for red image links, see #89
+        """
+        for debug in [False, True]:
+            with self.subTest(debug=debug), TemporaryDirectory() as tmp:
+                red = MagicMock(imageinfo={})
+                red.name = "File:Red.png"
+                blue = MagicMock(imageinfo={"url": "https://example.org/Blue.png"})
+                blue.name = "File:Blue.png"
+                blue.download.side_effect = lambda file: file.write(b"png")
+                wikipush = WikiPush(None, None, debug=debug)
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    wikipush.backupImages([red, blue], tmp)
+                self.assertEqual(["Blue.png"], os.listdir(tmp))
+                expected = "no file for File:Red.png\n" if debug else ""
+                self.assertEqual(expected, stdout.getvalue())
 
     def testHandleWarningIssue70(self):
         """
