@@ -675,7 +675,8 @@ class SMWBot(SMW):
         constructor
 
         Args:
-            site:
+            site: the pywikibot site, e.g. of a WikiBot, or the base url of
+                the wiki, e.g. https://example.org/w
             prefix(str): the prefix to use
             showProgress(bool): show progress if true
             debug(bool): set debugging mode if true
@@ -687,10 +688,27 @@ class SMWBot(SMW):
 
     def submit(self, parameters):
         """
-        Submit the request with the given parameters directly to the MediaWiki API.
+        Submit the request with the given parameters to the MediaWiki API.
 
         Args:
             parameters (dict): parameters to use for the SMW API request
+
+        Returns:
+            dict: the submit result
+        """
+        if isinstance(self.site, str):
+            result = self.submit_to_url(parameters)
+        else:
+            # uses the login of the pywikibot site
+            result = self.site.simple_request(**parameters).submit()
+        return result
+
+    def submit_to_url(self, parameters: dict) -> dict:
+        """
+        Submit the request with the given parameters directly to the url of the wiki.
+
+        Args:
+            parameters: parameters to use for the SMW API request
 
         Returns:
             dict: the submit result
@@ -724,9 +742,10 @@ class SMWBot(SMW):
             dict: query result
         """
         fixedAsk = self.fixAsk(ask)
-        parameters = {"action": "ask", "query": fixedAsk}
         if limit is not None:
-            parameters["limit"] = limit
+            # the ask API has no limit parameter, the last limit in the query wins
+            fixedAsk = f"{fixedAsk}|limit={limit}"
+        parameters = {"action": "ask", "query": fixedAsk}
         return self.submit(parameters)
 
     def query(self, ask, limit=None):

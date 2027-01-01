@@ -62,16 +62,12 @@ class TestSMW(BaseWikiTest):
     def getSMWs(self, wikiId="smwcopy", debug: bool = False):
         """get the alternative SMW access instances for the given wiki id"""
         wikiuser = self.getSMW_WikiUser(wikiId)
-        if not self.inPublicCI():
-            wikibot = WikiBot.ofWikiUser(wikiuser, debug=debug)
-            smwbot = SMWBot(wikibot.site)
+        wikibot = WikiBot.ofWikiUser(wikiuser, debug=debug)
+        smwbot = SMWBot(wikibot.site)
         wikiclient = WikiClient.ofWikiUser(wikiuser, debug=debug)
         # https://github.com/wikimedia/pywikibot/blob/master/pywikibot/config.py#L719
         smwclient = SMWClient(wikiclient.getSite())
-        if self.inPublicCI():
-            return [smwclient]
-        else:
-            return [smwclient, smwbot]
+        return [smwclient, smwbot]
 
     def testGetEvents(self):
         """text for issue #6 https://github.com/WolfgangFahl/py-3rdparty-mediawiki/issues/6"""
@@ -810,6 +806,27 @@ class TestSMW(BaseWikiTest):
             print(result)
         self.assertEqual(["count"], list(result))
         self.assertGreater(result["count"], 100)
+
+    def test_smwbot_submit(self):
+        """
+        test that SMWBot queries via the pywikibot site or the url of the
+        wiki with the limit as part of the query - see #144
+        """
+        answer = {"query": {"printrequests": [], "results": {"Page 0": {}}}}
+        expected = {"action": "ask", "query": "[[A::+]]|limit=9|limit=3"}
+        site = MagicMock()
+        site.simple_request.return_value.submit.return_value = answer
+        result = SMWBot(site).query("[[A::+]]|limit=9", limit=3)
+        self.assertEqual({"Page 0": {}}, result)
+        site.simple_request.assert_called_once_with(**expected)
+        with patch("wikibot3rd.smw.requests.post") as post:
+            post.return_value.json.return_value = answer
+            result = SMWBot("https://wiki.example.org/w").query(
+                "[[A::+]]|limit=9", limit=3
+            )
+        self.assertEqual({"Page 0": {}}, result)
+        self.assertEqual("https://wiki.example.org/w/api.php", post.call_args.args[0])
+        self.assertEqual({**expected, "format": "json"}, post.call_args.kwargs["data"])
 
     def test_is_count_query(self):
         """
