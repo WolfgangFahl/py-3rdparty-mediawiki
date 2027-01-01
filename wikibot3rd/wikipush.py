@@ -172,7 +172,10 @@ class WikiPush(object):
         pageRecords = self.queryPages(
             askQuery, wiki, limit, showProgress, queryDivision
         )
-        if self.args.template:
+        if isinstance(pageRecords, dict) and isinstance(pageRecords.get("count"), int):
+            # the result of a count query is the only record
+            pageRecords = {"count": pageRecords}
+        elif self.args.template:
             pageRecords = self.extract_template_records(
                 pageRecords, template=self.args.template
             )
@@ -332,7 +335,13 @@ class WikiPush(object):
             showProgress(bool): true if progress of the query retrieval should be indicated (default: one dot per 50 records ...)
         Returns:
             list: a list of pageTitles matching the given askQuery
+        Raises:
+            ValueError: for a count query, which has no page titles
         """
+        if SMWClient.is_count_query(askQuery):
+            raise ValueError(
+                f"page titles needed but the query only counts: {askQuery}"
+            )
         pageRecords = self.queryPages(
             askQuery, wiki, limit, showProgress, queryDivision
         )

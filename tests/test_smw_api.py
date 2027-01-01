@@ -806,8 +806,50 @@ class TestSMW(BaseWikiTest):
 |format=count
 }}"""
         result = smw.query(askQuery)
-        debug = self.debug
-        debug = True
-        if debug:
+        if self.debug:
             print(result)
-        # @FIXME - fix when https://github.com/SemanticMediaWiki/SemanticMediaWiki/issues/4857 is fixed
+        self.assertEqual(["count"], list(result))
+        self.assertGreater(result["count"], 100)
+
+    def test_is_count_query(self):
+        """
+        test detecting count queries - see #86
+        """
+        for ask, expected in [
+            ("[[A::+]]|format=count", True),
+            ("{{#ask: [[A::+]]\n| format = Count\n}}", True),
+            ("[[A::+]]|format=table|format=count", True),
+            ("[[A::+]]|format=count|format=table", False),
+            ("[[A::+]]|?format=count", False),
+            ("[[A::+]]|format=countdown", False),
+            ("[[A::+]]", False),
+        ]:
+            with self.subTest(ask=ask):
+                self.assertEqual(expected, SMW.is_count_query(ask))
+
+    def test_count_query(self):
+        """
+        test the answers to a count query of wikis with and without
+        https://github.com/SemanticMediaWiki/SemanticMediaWiki/issues/4857 - see #86
+        """
+        ask = "[[A::+]]|format=count"
+        counted = {"query": {"count": 42, "meta": {"type": "count"}}}
+        uncounted = {
+            "query": {
+                "printrequests": [],
+                "results": [],
+                "meta": {"count": 0, "offset": 0},
+            }
+        }
+        for query_division in [1, 4]:
+            site = MagicMock()
+            smwclient = SMWClient(site, queryDivision=query_division)
+            smwbot = SMWBot("https://wiki.example.org")
+            with patch.object(smwbot, "submit") as submit:
+                for smw, answer in [(smwclient, site.raw_api), (smwbot, submit)]:
+                    with self.subTest(smw=type(smw), query_division=query_division):
+                        answer.return_value = counted
+                        self.assertEqual({"count": 42}, smw.query(ask, limit=20))
+                        answer.return_value = uncounted
+                        with self.assertRaises(ValueError):
+                            smw.query(ask)

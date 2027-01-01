@@ -263,6 +263,49 @@ class SMW(object):
                 resultDict[key] = recordDict
         return resultDict
 
+    @staticmethod
+    def is_count_query(ask: str) -> bool:
+        """
+        check whether the given query asks for the number of results only
+
+        Args:
+            ask: the SMW inline query
+
+        Returns:
+            bool: True if the format of the query is count, as in SMW the
+                last format wins
+        """
+        formats = re.findall(r"\|\s*format\s*=\s*(\w+)", ask, re.IGNORECASE)
+        is_count = bool(formats) and formats[-1].lower() == "count"
+        return is_count
+
+    def deserialize_ask(self, ask: str, rawresult: dict) -> dict:
+        """
+        deserialize the raw result of the given query
+
+        Args:
+            ask: the SMW inline query
+            rawresult: the raw result of the query
+
+        Returns:
+            dict: the results by mainlabel, for a count query the number of
+                results as {"count": 42}
+
+        Raises:
+            ValueError: if the wiki does not return a count for a count query
+        """
+        query = (rawresult or {}).get("query")
+        if self.is_count_query(ask) and query is not None:
+            if "count" not in query:
+                raise ValueError(
+                    "the wiki does not return a count for format=count, see "
+                    "https://github.com/SemanticMediaWiki/SemanticMediaWiki/issues/4857"
+                )
+            result = {"count": int(query["count"])}
+        else:
+            result = self.deserialize(rawresult)
+        return result
+
     def fixAsk(self, ask: str):
         """
         fix an ask String to be usable for the API
@@ -388,7 +431,8 @@ class SMWClient(SMW):
             limit = SMW.getOuterMostArgumentValueOfQuery("limit", query)
         results = None
         self.size_exceeded = False
-        if self.queryDivision == 1:
+        # a count is a single result there is nothing to divide
+        if self.queryDivision == 1 or self.is_count_query(query):
             try:
                 results = self.askForAllResults(query, limit)
             except QueryResultSizeExceedException as e:
@@ -608,10 +652,11 @@ class SMWClient(SMW):
             limit(int): the maximum number of records to be retrieved (if any)
 
         Return:
-            dict: mainlabel as key and value is a dict of the associated property values
+            dict: mainlabel as key and value is a dict of the associated property values,
+                {"count": 42} for a query with format=count
         """
         rawresult = self.rawquery(askQuery, title, limit)
-        resultDict = self.deserialize(rawresult)
+        resultDict = self.deserialize_ask(askQuery, rawresult)
         return resultDict
 
     def updateProgress(self, count):
@@ -686,10 +731,10 @@ class SMWBot(SMW):
 
     def query(self, ask, limit=None):
         """
-        send a query and deserialize it
+        send a query and deserialize it, {"count": 42} for a query with format=count
         """
         rawresult = self.rawquery(ask, limit=limit)
-        result = self.deserialize(rawresult)
+        result = self.deserialize_ask(ask, rawresult)
         return result
 
 

@@ -9,6 +9,7 @@ import os
 import unittest
 import warnings
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 import wikibot3rd
 from tests.base_wiki_test import BaseWikiTest
@@ -183,6 +184,22 @@ class TestWikiPush(BaseWikiTest):
             print(pages)
         self.assertTrue(len(pages) >= 5)
         self.assertTrue("Demo:Berlin" in pages)
+
+    def test_count_query(self):
+        """
+        test that a count query is formatted as a single record and
+        that the count is not taken for a page title
+        see https://github.com/WolfgangFahl/py-3rdparty-mediawiki/issues/86
+        """
+        wp = WikiPush("smwcopy")
+        ask = "[[Modification date::+]]|format=count"
+        with patch.object(wp, "queryPages", return_value={"count": 42}):
+            lod = wp.formatQueryResult(ask)
+            csv = wp.formatQueryResult(ask, outputFormat="csv")
+            with self.assertRaises(ValueError):
+                wp.query(ask)
+        self.assertEqual([{"count": 42}], lod)
+        self.assertEqual("count\n42\n", csv)
 
     def testWikiBackup(self):
         # don't test this in Travis

@@ -123,6 +123,19 @@ class TestMCPServer(BaseWikiTest):
             with self.assertRaises(ValueError):
                 query_func("test.wiki.org", "[[A::+]]", 5)
 
+    def test_smw_query_count(self):
+        """Test that format=count returns the number of results - see #86."""
+        from wikibot3rd.mcp_server import smw_query
+
+        query_func = getattr(smw_query, "fn", smw_query)
+        mock_client = MagicMock()
+        mock_client.get_site.return_value.raw_api.return_value = {
+            "query": {"count": 42, "meta": {"type": "count"}}
+        }
+        with patch("wikibot3rd.mcp_server.get_wiki_client", return_value=mock_client):
+            result = query_func("test.wiki.org", "[[A::+]]|format=count")
+        self.assertEqual({"count": 42}, result)
+
     def test_search_page_by_prefix(self):
         """Test that search_page_by_prefix uses list=prefixsearch - see #137."""
         from wikibot3rd.mcp_server import search_page_by_prefix_impl

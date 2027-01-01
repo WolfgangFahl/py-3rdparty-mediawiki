@@ -1162,6 +1162,8 @@ def smw_query(wiki_id: str, query: str, limit: Optional[int] = None) -> Dict[str
         query: The SMW ask query (e.g., "[[Category:MyCategory]]").
             A limit and an offset in the query are honored,
             e.g. "[[Category:MyCategory]]|limit=50|offset=50".
+            With format=count only the number of results is returned,
+            e.g. "[[Category:MyCategory]]|format=count".
         limit: Maximum number of results. Takes precedence over a limit in
             the query. Default: the limit in the query or else 20.
             If as many results as the limit are returned there may be more:
@@ -1170,9 +1172,11 @@ def smw_query(wiki_id: str, query: str, limit: Optional[int] = None) -> Dict[str
     Returns:
         Dict mapping page titles to their property values.
         Example: {"Page Name": {"Has property": "value", ...}, ...}
+        For a query with format=count: {"count": 42}
 
     Raises:
-        ValueError: If the server side result limits cut off the result.
+        ValueError: If the server side result limits cut off the result or if
+            the wiki does not return a count for format=count.
     """
     if limit is None:
         limit = SMWClient.getOuterMostArgumentValueOfQuery("limit", query)
