@@ -840,9 +840,8 @@ def delete_page_impl(wiki_id: str, page_title: str, reason: str = "") -> Dict[st
         Dict with success status.
     """
     client = get_wiki_client(wiki_id)
-    site = client.get_site()
     page = client.get_page(page_title)
-    site.delete(page, reason)
+    page.delete(reason)
     return {
         "success": True,
         "title": page_title,
@@ -866,8 +865,8 @@ def undelete_page_impl(
     """
     client = get_wiki_client(wiki_id)
     site = client.get_site()
-    page = client.get_page(page_title)
-    site.undelete(page, reason)
+    # mwclient has no undelete - use the MediaWiki API directly
+    site.post("undelete", title=page_title, reason=reason, token=site.get_token("csrf"))
     return {
         "success": True,
         "title": page_title,

@@ -10,6 +10,9 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
+import mwclient
+import mwclient.page
+
 from tests.base_wiki_test import BaseWikiTest
 
 
@@ -539,6 +542,26 @@ class TestMCPServer(BaseWikiTest):
 
         mock_page.edit.assert_called_once_with(
             "New top content", "Test update", section="0"
+        )
+
+    def test_delete_and_undelete_page(self):
+        """
+        test delete and undelete with the functions mwclient really has, see #147
+        """
+        from wikibot3rd.mcp_server import delete_page_impl, undelete_page_impl
+
+        client = MagicMock()
+        client.get_site.return_value = MagicMock(spec=mwclient.Site)
+        client.get_page.return_value = MagicMock(spec=mwclient.page.Page)
+        site = client.get_site.return_value
+        site.get_token.return_value = "token"
+        args = ("test.wiki.org", "Test Page", "why")
+        with patch("wikibot3rd.mcp_server.get_wiki_client", return_value=client):
+            self.assertTrue(delete_page_impl(*args)["success"])
+            client.get_page.return_value.delete.assert_called_once_with("why")
+            self.assertTrue(undelete_page_impl(*args)["success"])
+        site.post.assert_called_once_with(
+            "undelete", title="Test Page", reason="why", token="token"
         )
 
     def test_create_section_title(self):
