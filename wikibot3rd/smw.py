@@ -340,7 +340,8 @@ class SMWClient(SMW):
             queryDivision=queryDivision,
             debug=debug,
         )
-        pass
+        # True if the last ask was cut off by the server side result limits
+        self.size_exceeded = False
 
     def info(self):
         """see https://www.semantic-mediawiki.org/wiki/Help:API:smwinfo"""
@@ -386,11 +387,14 @@ class SMWClient(SMW):
             # if limit is not defined (via cmd-line), check if defined in query
             limit = SMW.getOuterMostArgumentValueOfQuery("limit", query)
         results = None
+        self.size_exceeded = False
         if self.queryDivision == 1:
             try:
                 results = self.askForAllResults(query, limit)
             except QueryResultSizeExceedException as e:
-                print(e)
+                # stdout is the protocol channel of the MCP stdio server
+                print(e, file=sys.stderr)
+                self.size_exceeded = True
                 results = e.getResults()
         else:
             results = self.askPartitionQuery(query, limit)
@@ -434,6 +438,9 @@ class SMWClient(SMW):
                     tempLowerBound, tempUpperBound
                 )
                 queryParam = f"{query}|{queryBounds}"
+                if self.getOuterMostArgumentValueOfQuery("offset", query) is not None:
+                    # an offset is not applicable per subinterval
+                    queryParam += "|offset=0"
                 try:
                     tempRes = self.askForAllResults(
                         queryParam, calcLimit(limit, numResults)
@@ -500,6 +507,7 @@ class SMWClient(SMW):
         """
         Executes the query until all results are received of the given limit is reached.
         If the SMW results limit is reached before all results are retrieved the QueryResultSizeExceedException is raised.
+        An offset given in the query is the start of the retrieval.
         Args:
             query(string): the SMW inline query to be send via api
             limit(int): limit for the query results, None (default) for all results
@@ -512,7 +520,8 @@ class SMWClient(SMW):
         endShowProgress = lambda showProgress, c: (
             print("\n" if not c % 80 == 0 else "") if showProgress else None
         )
-        offset = 0
+        start = self.getOuterMostArgumentValueOfQuery("offset", query) or 0
+        offset = start
         done = False
         count = 0
         res = []
@@ -524,28 +533,32 @@ class SMWClient(SMW):
 
             queryParam = "{query}|offset={offset}".format(query=query, offset=offset)
             if limit is not None:
-                queryParam += "|limit={limit}".format(limit=limit)
+                remaining = limit - (offset - start)
+                queryParam += "|limit={limit}".format(limit=remaining)
             # print(f"QueryPram: {queryParam}")   #debug purposes
             results = self.site.raw_api(
                 "ask", query=queryParam, http_method="GET", **kwargs
             )
             self.site.handle_api_result(results)  # raises APIError on error
+            meta = (results.get("query") or {}).get("meta") or {}
+            if int(meta.get("offset", offset)) != offset:
+                # beyond its upper bound SMW silently answers from offset 0 again
+                endShowProgress(self.showProgress, count)
+                raise QueryResultSizeExceedException(result=res)
             continueOffset = results.get("query-continue-offset")
             if continueOffset is None:
                 done = True
             else:
-                if limit is not None and continueOffset >= limit:
+                if limit is not None and continueOffset - start >= limit:
                     done = True
                 elif (
                     results.get("query") is not None
                     and not results.get("query").get("results")
-                ) or continueOffset < offset:
-                    # contine-offset is set but result is empty
+                ) or continueOffset <= offset:
+                    # continue-offset is set but result is empty or does not advance
                     endShowProgress(self.showProgress, count)
                     res.append(results)
                     raise QueryResultSizeExceedException(result=res)
-                if continueOffset < offset:
-                    done = True
             offset = continueOffset
             res.append(results)
         endShowProgress(self.showProgress, count)

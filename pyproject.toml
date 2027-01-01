@@ -23,7 +23,7 @@ dependencies = [
 	# Python base module kit: YAML/JSON I/O, structured logging, CLI tooling, shell execution, and remote pydevd debug support.
 	"pybasemkit>=0.1.3",
 	# https://pypi.org/project/pyLodStorage/
-    "pyLodStorage>=0.17.0",
+    "pyLodStorage>=0.19.9",
 	# https://pypi.org/project/GitPython/
 	'gitpython',
 	# https://pypi.org/project/Jinja2/

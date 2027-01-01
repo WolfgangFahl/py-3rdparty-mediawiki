@@ -89,6 +89,40 @@ class TestMCPServer(BaseWikiTest):
         self.assertEqual(len(result), 5)
         self.assertEqual(result[0]["title"], "Page 0")
 
+    def test_smw_query_limit(self):
+        """Test limit precedence and the error on a cut off result - see #143."""
+        from wikibot3rd.mcp_server import smw_query
+
+        query_func = getattr(smw_query, "fn", smw_query)
+        for query, limit, expected in [
+            ("[[A::+]]", None, 20),
+            ("[[A::+]]|limit=2", None, 2),
+            ("[[A::+]]|limit=2", 5, 5),
+        ]:
+            with (
+                self.subTest(query=query, limit=limit),
+                patch("wikibot3rd.mcp_server.get_wiki_client"),
+                patch(
+                    "wikibot3rd.mcp_server.SMWClient.query", return_value={}
+                ) as mock_query,
+            ):
+                query_func("test.wiki.org", query, limit)
+                mock_query.assert_called_once_with(query, limit=expected)
+
+        mock_client = MagicMock()
+        # the server answers from offset 0 whatever offset is asked for
+        mock_client.get_site.return_value.raw_api.return_value = {
+            "query-continue-offset": 1,
+            "query": {
+                "printrequests": [],
+                "results": {"Page 0": {}},
+                "meta": {"count": 1, "offset": 0},
+            },
+        }
+        with patch("wikibot3rd.mcp_server.get_wiki_client", return_value=mock_client):
+            with self.assertRaises(ValueError):
+                query_func("test.wiki.org", "[[A::+]]", 5)
+
     def test_search_page_by_prefix(self):
         """Test that search_page_by_prefix uses list=prefixsearch - see #137."""
         from wikibot3rd.mcp_server import search_page_by_prefix_impl

@@ -5,7 +5,10 @@ Created on 2020-05-25
 """
 
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+from lodstorage.action_stats import ActionStats
+from mwclient import Site
 
 from tests.base_wiki_test import BaseWikiTest
 from wikibot3rd.smw import (
@@ -515,6 +518,148 @@ class TestSMW(BaseWikiTest):
                         r = res.get("query").get("results")
                         num_res += len(r)
                     self.assertEqual(MAX, num_res)
+
+    def get_paging_client(
+        self, total: int, max_limit: int, max_offset: int
+    ) -> SMWClient:
+        """
+        get a client for a simulated wiki that answers like SMW 7.2
+
+        Args:
+            total: number of pages matching any query
+            max_limit: larger limits are silently reduced to this value
+            max_offset: larger offsets are silently reset to 0
+
+        Returns:
+            SMWClient: the client, its site records the calls
+        """
+
+        def raw_api(action, http_method, **kwargs):
+            query = kwargs["query"]
+            offset = SMW.getOuterMostArgumentValueOfQuery("offset", query)
+            limit = SMW.getOuterMostArgumentValueOfQuery("limit", query) or 50
+            limit = min(limit, max_limit)
+            if offset > max_offset:
+                offset = 0
+            end = min(offset + limit, total)
+            response = {
+                "query": {
+                    "printrequests": [],
+                    "results": {f"Page {i}": {} for i in range(offset, end)},
+                    "meta": {"count": end - offset, "offset": offset},
+                }
+            }
+            if end < total:
+                response["query-continue-offset"] = end
+            return response
+
+        site = MagicMock()
+        site.raw_api.side_effect = raw_api
+        client = SMWClient(site)
+        return client
+
+    def get_pages(self, results: list) -> list:
+        """
+        get the page titles of the given raw results
+
+        Args:
+            results: the list of raw results
+
+        Returns:
+            list: the page titles in order of retrieval
+        """
+        pages = [page for res in results for page in res["query"]["results"]]
+        return pages
+
+    def test_upper_bound_ends(self):
+        """
+        test that a query beyond the server side limits ends without
+        duplicates - see #143
+        """
+        for limit, max_offset in [(300, 50), (300, 150), (None, 120)]:
+            with self.subTest(limit=limit, max_offset=max_offset):
+                client = self.get_paging_client(500, 100, max_offset)
+                with self.assertRaises(QueryResultSizeExceedException) as context:
+                    client.askForAllResults("[[A::+]]", limit)
+                pages = self.get_pages(context.exception.getResults())
+                self.assertGreaterEqual(len(pages), 100)
+                self.assertEqual([f"Page {i}" for i in range(len(pages))], pages)
+
+    def test_offset_and_limit(self):
+        """
+        test that the offset in the query is the start and that the limit is
+        exact across several responses - see #143
+        """
+        for query, limit, first, count in [
+            ("[[A::+]]|offset=45", 20, 45, 20),
+            ("[[A::+]]|offset=45", 150, 45, 150),
+            ("[[A::+]]", 250, 0, 250),
+            ("[[A::+]]|offset=480", 50, 480, 20),
+            ("[[A::+]]|offset=45", None, 45, 455),
+        ]:
+            with self.subTest(query=query, limit=limit):
+                client = self.get_paging_client(500, 100, 1000)
+                pages = self.get_pages(client.askForAllResults(query, limit))
+                expected = [f"Page {i}" for i in range(first, first + count)]
+                self.assertEqual(expected, pages)
+
+    def check_public_paging(self, host: str, path: str) -> str:
+        """
+        check the paging of SMWClient with the given public wiki
+
+        Args:
+            host: the host of the wiki
+            path: the script path of the wiki
+
+        Returns:
+            str: the problem found, empty if the paging works
+        """
+        problem = ""
+        limit = 5
+        site = Site(
+            host,
+            path=path,
+            clients_useragent="smw-client-test/1.0",
+            max_retries=1,
+            retry_timeout=1,
+            connection_options={"timeout": 10},
+        )
+        client = SMWClient(site)
+        first_pages = set()
+        for offset in [0, 4000, 6000]:
+            ask = f"{{{{#ask: [[Modification date::+]]|offset={offset}}}}}"
+            pages = set(client.query(ask, limit=limit))
+            if client.size_exceeded:
+                # the default of the SMW upper bound for offsets is 5000
+                is_ok = offset > 5000 and not pages
+            else:
+                is_ok = len(pages) == limit and not pages & first_pages
+            if offset == 0:
+                first_pages = pages
+            if not is_ok:
+                problem += f"offset {offset}: {len(pages)} pages, size_exceeded={client.size_exceeded} "
+        return problem
+
+    def test_public_wikis_paging(self):
+        """
+        test the paging with public wikis, more than half of them need to
+        work so that a single inactive server does no harm - see #143
+        """
+        stats = ActionStats()
+        for host, path in [
+            ("www.semantic-mediawiki.org", "/w/"),
+            ("www.openresearch.org", "/mediawiki/"),
+            ("wiki.guildwars2.com", "/"),
+            ("ffxiv.consolegameswiki.com", "/mediawiki/"),
+            ("confident-conference.org", "/"),
+        ]:
+            try:
+                problem = self.check_public_paging(host, path)
+            except Exception as ex:
+                problem = f"{type(ex).__name__} {ex}"
+            stats.add(not problem)
+            print(stats.state(f"{host} paging ok", f"{host} {problem}"))
+        self.assertGreater(stats.ratio, 0.5, str(stats))
 
     def testSwitchToQueryDivision(self):
         """

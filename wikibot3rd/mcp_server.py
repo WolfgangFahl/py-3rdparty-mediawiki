@@ -1153,23 +1153,41 @@ def get_page_html(wiki_id: str, page_title: str) -> str:
 
 
 @mcp.tool()
-def smw_query(wiki_id: str, query: str, limit: int = 20) -> Dict[str, Any]:
+def smw_query(wiki_id: str, query: str, limit: Optional[int] = None) -> Dict[str, Any]:
     """
     Execute a Semantic MediaWiki (SMW) ask query.
 
     Args:
         wiki_id: The wiki identifier.
         query: The SMW ask query (e.g., "[[Category:MyCategory]]").
-        limit: Maximum number of results (default 20).
+            A limit and an offset in the query are honored,
+            e.g. "[[Category:MyCategory]]|limit=50|offset=50".
+        limit: Maximum number of results. Takes precedence over a limit in
+            the query. Default: the limit in the query or else 20.
+            If as many results as the limit are returned there may be more:
+            continue with an offset in the query.
 
     Returns:
         Dict mapping page titles to their property values.
         Example: {"Page Name": {"Has property": "value", ...}, ...}
+
+    Raises:
+        ValueError: If the server side result limits cut off the result.
     """
+    if limit is None:
+        limit = SMWClient.getOuterMostArgumentValueOfQuery("limit", query)
+    if limit is None:
+        limit = 20
     client = get_wiki_client(wiki_id)
     site = client.get_site()
     smw_client = SMWClient(site)
     query_result = smw_client.query(query, limit=limit)
+    if smw_client.size_exceeded:
+        raise ValueError(
+            f"incomplete result: the server side limits of {wiki_id} cut off the "
+            f"query after {len(query_result)} results - use a smaller limit or offset or "
+            "narrow the query conditions"
+        )
     return query_result
 
 
