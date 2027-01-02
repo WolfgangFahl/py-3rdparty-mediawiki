@@ -15,7 +15,7 @@ class Version(object):
     name = "py-3rdparty-mediawiki"
     version = wikibot3rd.__version__
     date = "2020-10-31"
-    updated = "2027-01-01"
+    updated = "2027-01-02"
 
     authors = "Wolfgang Fahl, Tim Holzheim"
 
