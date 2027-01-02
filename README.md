@@ -8,6 +8,8 @@ It is for everybody who maintains wikis outside of Wikipedia: company, research 
 * **With an AI assistant**: let it search, read and edit your wikis via the Model Context Protocol (MCP).
 * **In Python**: query and edit wikis on top of [mwclient](https://github.com/mwclient/mwclient).
 
+See it in action: [video of the Wikipush Toolkit talk](https://www.youtube.com/watch?v=WcqMQC9minI).
+
 [![PyPI](https://img.shields.io/pypi/v/py-3rdparty-mediawiki.svg)](https://pypi.org/project/py-3rdparty-mediawiki/)
 [![Python versions](https://img.shields.io/pypi/pyversions/py-3rdparty-mediawiki)](https://pypi.org/project/py-3rdparty-mediawiki/)
 [![Build](https://github.com/WolfgangFahl/py-3rdparty-mediawiki/actions/workflows/build.yml/badge.svg)](https://github.com/WolfgangFahl/py-3rdparty-mediawiki/actions/workflows/build.yml)
@@ -198,11 +200,16 @@ for title, record in smw.query("[[Category:City]][[Population::+]]|?Population|l
     print(title, record["Population"])
 ```
 
+## Talks and videos
+
+* [Wikipush Toolkit Application in the ConfIDent Project](https://www.youtube.com/watch?v=WcqMQC9minI), video, 26 minutes, [EMWCon Spring 2021](https://www.mediawiki.org/wiki/EMWCon_Spring_2021)
+* [Wiki AI Playgrounds](https://www.youtube.com/watch?v=wcgvg2rLgPM), video, 7 minutes, and [talk page](https://www.semantic-mediawiki.org/wiki/MediaWiki_Users_and_Developers_Conference_Fall_2025/Wiki_AI_Playgrounds), MUDCon Fall 2025: editing wikis with an AI assistant and the MCP server
+* [Wikipush Toolkit](https://www.semantic-mediawiki.org/wiki/Wikipush_Toolkit), tutorial, [SMWCon Fall 2020](https://www.semantic-mediawiki.org/wiki/SMWCon_Fall_2020)
+
 ## Links
 
 * [Documentation](https://wiki.bitplan.com/index.php/Py-3rdparty-mediawiki) and [API documentation](https://WolfgangFahl.github.io/py-3rdparty-mediawiki/)
 * [Questions and ideas](https://github.com/WolfgangFahl/py-3rdparty-mediawiki/discussions), [issues](https://github.com/WolfgangFahl/py-3rdparty-mediawiki/issues)
-* [Wikipush Toolkit](https://www.semantic-mediawiki.org/wiki/Wikipush_Toolkit), talk at [SMWCon Fall 2020](https://www.semantic-mediawiki.org/wiki/SMWCon_Fall_2020)
 * Built on [mwclient](https://github.com/mwclient/mwclient), [pywikibot](https://github.com/wikimedia/pywikibot) and [pyLoDStorage](https://github.com/WolfgangFahl/pyLoDStorage)
 
 [![BITPlan](https://wiki.bitplan.com/images/wiki/thumb/3/38/BITPlanLogoFontLessTransparent.png/198px-BITPlanLogoFontLessTransparent.png)](https://www.bitplan.com)
